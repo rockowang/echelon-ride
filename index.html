@@ -93,6 +93,7 @@
   <button class="primary" id="btnBike">Connect bike</button>
   <button id="btnHr">Connect HR strap</button>
   <button id="btnInstall" hidden>Install app</button>
+  <button id="btnFull" title="Full screen">⛶</button>
   <button id="btnDemo" title="Simulated bike for trying the app without hardware">Demo mode</button>
 </header>
 
@@ -635,7 +636,12 @@ if (!navigator.bluetooth) $('btBanner').hidden = false;
 // Installable app (PWA) support
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
 let installPrompt = null;
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; $('btnInstall').hidden = false; });
+// Chrome's installed-app shell crashes on Android 8 and older, so offer the install button only on Android 9+.
+const androidVer = parseInt((navigator.userAgent.match(/Android (\d+)/) || [])[1] || '99', 10);
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); if (androidVer < 9) return; installPrompt = e; $('btnInstall').hidden = false; });
+const fsEl = document.documentElement;
+if (!fsEl.requestFullscreen || matchMedia('(display-mode: standalone)').matches) $('btnFull').hidden = true;
+$('btnFull').onclick = () => document.fullscreenElement ? document.exitFullscreen() : fsEl.requestFullscreen().catch(() => {});
 $('btnInstall').onclick = async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; $('btnInstall').hidden = true; };
 renderPrograms(); resetRideView(); renderHistory(); updateButtons();
 setInterval(tick, 250);
