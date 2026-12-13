@@ -198,6 +198,7 @@ class EchelonBike {
       optionalServices: [SVC],
     });
     this.device.addEventListener('gattserverdisconnected', () => this._lost());
+    this.resControl = localStorage.getItem('echelon.resControl.' + this.name) || 'unknown';
     this.manualDisconnect = false;
     await this._setup();
   }
@@ -234,12 +235,30 @@ class EchelonBike {
     return this.q;
   }
 
-  setResistance(r) { return this.send(frame(0xB1, [clampRes(r)])); }
+  // Some Echelon models (e.g. Connect Sport) have a manual knob and ignore this command.
+  // If the bike doesn't report the requested level within 3 s, switch the app to "knob mode".
+  setResistance(r) {
+    r = clampRes(r); this.reqRes = r; this.reqAt = performance.now();
+    clearTimeout(this.resTimer);
+    this.resTimer = setTimeout(() => {
+      if (this.resControl !== 'yes' && this.lastRes !== undefined && this.lastRes !== r) this._setResControl('no');
+    }, 3000);
+    return this.send(frame(0xB1, [r]));
+  }
+  _setResControl(v) {
+    if (this.resControl === v) return;
+    this.resControl = v; localStorage.setItem('echelon.resControl.' + this.name, v);
+    onResControl(v);
+  }
 
   _handle(dv) {
     const b = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
     if (b[0] !== 0xF0) return;
-    if (b[1] === 0xD2 && b.length >= 4) this.onData({ resistance: b[3] });
+    if (b[1] === 0xD2 && b.length >= 4) {
+      this.lastRes = b[3];
+      if (b[3] === this.reqRes && performance.now() - this.reqAt < 3000) this._setResControl('yes');
+      this.onData({ resistance: b[3] });
+    }
     else if (b[1] === 0xD1 && b.length >= 11) this.onData({ cadence: b[10] });
   }
 
@@ -380,11 +399,16 @@ function onBikeStatus(state, text) {
   $('btnDemo').disabled = connected && !(bike instanceof DemoBike);
   $('btnDemo').textContent = bike instanceof DemoBike && connected ? 'Exit demo' : 'Demo mode';
   // Re-apply the current interval's resistance after a reconnect
-  if (connected && ride && $('autoRes').checked) { const s = currentSeg(); if (s) bike.setResistance(s.res); }
+  if (connected && ride && $('autoRes').checked && !knobMode()) { const s = currentSeg(); if (s) bike.setResistance(s.res); }
 }
 function onBikeData(d) {
   if (d.cadence !== undefined) live.cadence = d.cadence;
   if (d.resistance !== undefined) live.resistance = d.resistance;
+}
+
+const knobMode = () => !!bike && bike.resControl === 'no';
+function onResControl(v) {
+  if (v === 'no') toast("This bike's resistance knob is manual. The app will tell you where to set it.");
 }
 
 const app = { targetCadence() { const s = currentSeg(); return s ? s.cad : null; } };
@@ -401,9 +425,10 @@ function currentSeg() { return ride && ride.segIdx >= 0 ? ride.segs[ride.segIdx]
 function enterSegment(i) {
   ride.segIdx = i; ride.lastBeep = 0;
   const s = ride.segs[i];
-  if ($('autoRes').checked && bike && bike.connected) bike.setResistance(s.res);
+  if ($('autoRes').checked && bike && bike.connected && !knobMode()) bike.setResistance(s.res);
   beep(1320, 250);
-  say(`${s.name}. ${s.dur >= 60 ? Math.round(s.dur / 60) + ' minutes' : s.dur + ' seconds'}. Resistance ${s.res}, cadence ${s.cad[0]} to ${s.cad[1]}.`);
+  const resCue = knobMode() ? `Turn the resistance knob to ${s.res}` : `Resistance ${s.res}`;
+  say(`${s.name}. ${s.dur >= 60 ? Math.round(s.dur / 60) + ' minutes' : s.dur + ' seconds'}. ${resCue}, cadence ${s.cad[0]} to ${s.cad[1]}.`);
   drawProfile();
 }
 
@@ -488,7 +513,15 @@ function render() {
     tCad.classList.add(live.cadence < lo ? 'low' : live.cadence > hi ? 'high' : 'in');
     $('sCad').textContent = `target ${lo}–${hi}` + (live.cadence < lo ? ' · pedal faster' : live.cadence > hi ? ' · ease off' : ' · on target ✓');
   } else $('sCad').innerHTML = seg ? `target ${seg.cad[0]}–${seg.cad[1]}` : '&nbsp;';
-  $('sRes').innerHTML = seg ? `target ${seg.res}` + (live.resistance && live.resistance !== seg.res ? ' (manual override)' : '') : '&nbsp;';
+  const tRes = $('tRes');
+  tRes.classList.remove('in', 'low', 'high');
+  tRes.querySelector('.resctl').style.display = knobMode() ? 'none' : '';
+  if (seg && live.resistance) {
+    const diff = live.resistance - seg.res;
+    tRes.classList.add(Math.abs(diff) <= 1 ? 'in' : diff < 0 ? 'low' : 'high');
+    $('sRes').textContent = `target ${seg.res}` + (Math.abs(diff) <= 1 ? ' · on target ✓'
+      : knobMode() ? ` · turn knob ${diff < 0 ? 'up ↑' : 'down ↓'} to ${seg.res}` : ' (manual override)');
+  } else $('sRes').innerHTML = seg ? `target ${seg.res}` : '&nbsp;';
 
   if (ride) {
     $('vTime').textContent = fmt(ride.t);
