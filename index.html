@@ -86,6 +86,27 @@
   #toast.show { opacity: 1; }
 
   @media (pointer: coarse) { button { padding: 12px 18px; } .resctl button { padding: 6px 16px; font-size: 22px; } }
+  /* Virtual ride view */
+  #worldWrap { position: relative; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #000; }
+  #worldCanvas { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 72vh; }
+  .w-hud { position: absolute; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8); font-variant-numeric: tabular-nums; pointer-events: none; }
+  #wTop { top: 10px; left: 50%; transform: translateX(-50%); background: rgba(10,14,20,.55); border-radius: 14px; padding: 6px 18px; text-align: center; white-space: nowrap; }
+  #wTop .main { display: flex; gap: 22px; justify-content: center; font-size: clamp(20px, 3.4vw, 34px); font-weight: 800; }
+  #wTop .main small { font-size: .45em; font-weight: 600; opacity: .8; margin-left: 3px; }
+  #wTop .sub { font-size: clamp(11px, 1.6vw, 15px); opacity: .9; margin-top: 2px; display: flex; gap: 14px; justify-content: center; }
+  #wInt { top: 10px; left: 10px; background: rgba(10,14,20,.55); border-radius: 10px; padding: 6px 12px; font-size: clamp(11px, 1.6vw, 15px); max-width: 32%; }
+  #wInt .big { font-size: 1.5em; font-weight: 800; margin-left: 6px; }
+  #wBoard { top: 10px; right: 10px; width: clamp(150px, 24%, 240px); font-size: clamp(11px, 1.5vw, 14px); }
+  #wBoard .row { display: grid; grid-template-columns: 10px 1fr auto; grid-template-rows: auto auto; column-gap: 6px; background: rgba(10,14,20,.55); border-radius: 8px; padding: 3px 8px; margin-bottom: 3px; }
+  #wBoard .row i { grid-row: 1 / 3; width: 8px; border-radius: 4px; }
+  #wBoard .row em { font-style: normal; opacity: .9; }
+  #wBoard .row small { grid-column: 2 / 4; opacity: .75; }
+  #wBoard .row.me { outline: 2px solid var(--accent); }
+  #wProfile { position: absolute; left: 10px; bottom: 10px; width: 36%; height: 56px; border-radius: 8px; }
+  #wDraft { bottom: 74px; left: 10px; background: rgba(61,220,132,.85); color: #062; font-weight: 700; border-radius: 6px; padding: 2px 8px; text-shadow: none; font-size: 13px; }
+  #wHint { top: 120px; left: 50%; transform: translateX(-50%); background: rgba(255,140,40,.9); color: #1a0d00; text-shadow: none; font-weight: 700; border-radius: 8px; padding: 4px 12px; font-size: clamp(12px, 1.8vw, 17px); white-space: nowrap; }
+  #wIdle { inset: 0; display: flex; align-items: center; justify-content: center; font-size: clamp(16px, 2.6vw, 26px); font-weight: 700; }
+  #wIdle span { background: rgba(10,14,20,.6); padding: 10px 20px; border-radius: 12px; }
   @media (max-width: 800px) { #metrics { grid-template-columns: repeat(2, 1fr); } .tile .val { font-size: 32px; } #segClock { font-size: 40px; } }
 </style>
 </head>
@@ -110,6 +131,20 @@
     Web Bluetooth isn't available in this browser. Use <b>Chrome</b> or <b>Edge</b> on Windows, macOS, Android or ChromeOS
     (on iPhone/iPad use the <b>Bluefy</b> browser). You can still try <b>Demo mode</b>.
   </div>
+
+  <section id="worldWrap">
+    <canvas id="worldCanvas"></canvas>
+    <div class="w-hud" id="wInt"></div>
+    <div class="w-hud" id="wTop">
+      <div class="main"><span><span id="wPow">0</span><small>W</small></span><span><span id="wCad">0</span><small>rpm</small></span><span>♥ <span id="wHr">–</span></span></div>
+      <div class="sub"><span><span id="wSpd">0.0</span> km/h</span><span><span id="wDist">0.00</span> km</span><span>Grade <b id="wGrade">0%</b></span></div>
+    </div>
+    <div class="w-hud" id="wBoard"></div>
+    <canvas id="wProfile"></canvas>
+    <div class="w-hud" id="wDraft" style="visibility:hidden">Drafting · less effort</div>
+    <div class="w-hud" id="wHint" style="display:none"></div>
+    <div class="w-hud" id="wIdle"><span>Press Start to ride</span></div>
+  </section>
 
   <section id="metrics">
     <div class="tile big" id="tCad"><div class="label">Cadence</div><div class="val"><span id="vCad">0</span><small>rpm</small></div><div class="sub" id="sCad">&nbsp;</div></div>
@@ -156,6 +191,11 @@
       <label><input type="checkbox" id="autoRes" checked> Auto-set resistance</label>
       <label><input type="checkbox" id="voice" checked> Voice cues</label>
       <label><input type="checkbox" id="beeps" checked> Countdown beeps</label>
+    </div>
+    <div class="opts">
+      <label><input type="checkbox" id="worldOn" checked> Virtual ride view</label>
+      <label>Route: <select id="routeSel"></select></label>
+      <label>Your weight: <input type="number" id="kg" min="30" max="200" step="1" style="width:64px"> kg</label>
     </div>
   </section>
 
@@ -484,6 +524,7 @@ async function startRide() {
   if (ride && ride.paused) { ride.paused = false; ride.autoPaused = false; updateButtons(); return; }
   if (!bike || !bike.connected) toast('No bike connected. The timer will run, but no data will be recorded.');
   ride = buildRide(selected);
+  World.reset();
   try { audioCtx = audioCtx || new AudioContext(); } catch (e) {}
   await keepAwake();
   if (!ride.segs.length) say('Free ride started. Enjoy!');
@@ -524,7 +565,10 @@ function tick() {
   const now = performance.now(), dt = Math.min(5, (now - lastTick) / 1000); lastTick = now;
   if (!bike || !bike.connected) live.cadence = 0;
   live.power = estPower(live.cadence, live.resistance);
-  live.speed = estSpeed(live.cadence);
+  live.speed = typeof World !== 'undefined' && World.visible && ride ? World.speedKmh() : estSpeed(live.cadence);
+  $('wIdle').style.display = ride && !ride.paused ? 'none' : '';
+  if (ride && ride.paused) $('wIdle').firstElementChild.textContent = ride.autoPaused ? 'Waiting for the bike…' : 'Paused';
+  else if (!ride) $('wIdle').firstElementChild.textContent = 'Press Start to ride';
 
   if (ride && !ride.paused) {
     ride.t += dt;
@@ -736,6 +780,17 @@ $('btnFull').onclick = () => document.fullscreenElement ? document.exitFullscree
 $('btnInstall').onclick = async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; $('btnInstall').hidden = true; };
 renderPrograms(); resetRideView(); renderHistory(); updateButtons();
 setInterval(tick, 250);
+</script>
+<script src="world.js"></script>
+<script>
+World.init();
+$('kg').value = localStorage.getItem('echelon.kg') || 75;
+$('kg').onchange = () => World.setKg($('kg').value);
+$('routeSel').onchange = () => { if (!ride) World.selectRoute($('routeSel').value); };
+const worldPref = localStorage.getItem('echelon.worldOn');
+if (worldPref !== null) $('worldOn').checked = worldPref === '1';
+World.show($('worldOn').checked);
+$('worldOn').onchange = () => { localStorage.setItem('echelon.worldOn', $('worldOn').checked ? '1' : '0'); World.show($('worldOn').checked); };
 </script>
 </body>
 </html>

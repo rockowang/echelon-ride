@@ -1,7 +1,7 @@
 // Offline support: always try the network first (bypassing the HTTP cache) so updates show up
 // right away; fall back to the saved copy only when offline.
-const CACHE = 'echelon-ride-v3';
-const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'echelon-ride-v4';
+const FILES = ['./', 'index.html', 'world.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE)
