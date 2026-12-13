@@ -18,13 +18,14 @@ const World = (() => {
   const THEMES = {
     lake:   { sky: ['#4f95dd', '#cfe7f8'], far: '#8aa2c2', near: '#5d8c55', water: '#5b9bd5',
               grass: ['#72b052', '#69a74a'], rumble: ['#e8e8e8', '#c0392b'], road: ['#5c5f64', '#585b60'],
-              trees: ['#2f7d32', '#3c8d40', '#4caf50'], shape: 'round' },
+              trees: ['#2f7d32', '#3c8d40', '#4caf50'], shape: 'round', kind: 'lake' },
     valley: { sky: ['#ee9f5a', '#fbe4c2'], far: '#a48aa8', near: '#81924f',
               grass: ['#a3b85c', '#9ab055'], rumble: ['#f0f0f0', '#2b6cb0'], road: ['#626468', '#5d5f63'],
-              trees: ['#c0612b', '#d98c2b', '#7a9a2e', '#b8452a'], shape: 'round' },
+              trees: ['#c0612b', '#d98c2b', '#7a9a2e', '#b8452a'], shape: 'round', kind: 'valley',
+              fields: [['#d9b44a', '#d2ad44'], ['#8a6a3d', '#836439'], ['#9bb55a', '#93ad53'], ['#c98a3a', '#c18334'], ['#6f9a3f', '#68923a']] },
     alpine: { sky: ['#3577c6', '#d7ecff'], far: '#dfe8f2', near: '#4f6f4b', snow: true,
               grass: ['#5e914b', '#578945'], rumble: ['#ffffff', '#d35400'], road: ['#55585c', '#515458'],
-              trees: ['#1f5e3a', '#246b42', '#2e7d4f'], shape: 'pine' },
+              trees: ['#1f5e3a', '#246b42', '#2e7d4f'], shape: 'pine', kind: 'alpine' },
   };
   // Sections: [length m, curve, grade %]. Curve ±0.06 is a sharp bend.
   const BUILTIN = [
@@ -213,6 +214,76 @@ const World = (() => {
     }
   }
 
+  // Strip between two lateral offsets (metres from the road centre) across one segment.
+  function strip(p, a, b, color) {
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.moveTo(p.X1 + p.s1 * a, p.Y1); ctx.lineTo(p.X2 + p.s2 * a, p.Y2);
+    ctx.lineTo(p.X2 + p.s2 * b, p.Y2); ctx.lineTo(p.X1 + p.s1 * b, p.Y1); ctx.closePath(); ctx.fill();
+  }
+  // Vertical face standing at lateral offset `o`, `h` metres tall (rock walls).
+  function wall(p, o, h, color) {
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.moveTo(p.X1 + p.s1 * o, p.Y1); ctx.lineTo(p.X2 + p.s2 * o, p.Y2);
+    ctx.lineTo(p.X2 + p.s2 * o, p.Y2 - p.s2 * h); ctx.lineTo(p.X1 + p.s1 * o, p.Y1 - p.s1 * h); ctx.closePath(); ctx.fill();
+  }
+  function post(X, Y, s, h, w, color, cap) {
+    if (s * h < 2) return;
+    ctx.fillStyle = color; ctx.fillRect(X - s * w / 2, Y - s * h, Math.max(1, s * w), s * h);
+    if (cap) { ctx.fillStyle = cap; ctx.fillRect(X - s * w / 2, Y - s * h, Math.max(1, s * w), s * h * 0.18); }
+  }
+
+  function drawGround(p, th, alt) {
+    const R = ROAD_W * 1.12, FAR = 3000;
+    if (th.kind === 'lake') {
+      strip(p, -R - 6, -R, alt ? '#e4d3a1' : '#dccb97');               // sandy beach
+      strip(p, -FAR, -R - 6, alt ? '#3f86c6' : '#4a90cf');             // the lake
+      if (hash(p.k + 0.3) < 0.15) strip(p, -R - 22, -R - 21, 'rgba(255,255,255,.5)');   // ripples
+    } else if (th.kind === 'valley') {
+      for (const side of [-1, 1]) {
+        const f = Math.floor((p.i + (side > 0 ? 17 : 0)) / 28);
+        const col = th.fields[Math.floor(hash(f * 3.7 + side) * th.fields.length)];
+        const a = side * (R + 3), b = side * FAR;
+        strip(p, Math.min(a, b), Math.max(a, b), col[alt]);
+      }
+    } else if (th.kind === 'alpine') {
+      strip(p, -FAR, -R - 3, alt ? '#4b6b47' : '#476543');
+      if (hash(p.k + 0.6) < 0.25) { const o = -R - 6 - hash(p.k + 0.7) * 20; strip(p, o - 3, o, '#f4f7fa'); }   // snow patches
+    }
+  }
+
+  function drawProps(p, th, facing) {
+    const h1 = hash(p.k), h2 = hash(p.k + 0.5), h3 = hash(p.k + 0.25), R = ROAD_W * 1.12;
+    const treeColor = th.trees[Math.floor(hash(p.k + 0.9) * th.trees.length)];
+    if (th.kind === 'lake') {
+      if (h1 < 0.3) drawTree(p.X2 + p.s2 * (R + 3 + h3 * 16), p.Y2, p.s2, { size: 5 + h2 * 6 }, treeColor);
+      if (h1 > 0.985) {                                               // a sailboat out on the lake
+        const X = p.X2 - p.s2 * (R + 40 + h3 * 60), Y = p.Y2, s2 = p.s2;
+        if (s2 * 6 > 3) {
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(X, Y - s2 * 7); ctx.lineTo(X, Y - s2 * 1.2); ctx.lineTo(X + s2 * 3.2, Y - s2 * 1.2); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = '#8b5a2b'; ctx.fillRect(X - s2 * 2, Y - s2 * 1.1, s2 * 5.5, s2 * 0.9);
+        }
+      }
+    } else if (th.kind === 'valley') {
+      if (p.i % 2 === 0) for (const side of [-1, 1]) post(p.X2 + side * p.s2 * (R + 1.8), p.Y2, p.s2, 1.1, 0.14, '#7a5532');
+      if (h1 < 0.08) drawTree(p.X2 + (h2 < 0.5 ? -1 : 1) * p.s2 * (R + 4 + h3 * 10), p.Y2, p.s2, { size: 6 + h2 * 5 }, treeColor);
+      if (h1 > 0.9) {                                                 // hay bales in the fields
+        const side = h2 < 0.5 ? -1 : 1, X = p.X2 + side * p.s2 * (R + 8 + h3 * 25), s2 = p.s2;
+        if (s2 > 2) { ctx.fillStyle = '#d8b25a'; ctx.beginPath(); ctx.ellipse(X, p.Y2 - s2 * 0.7, s2 * 0.9, s2 * 0.7, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#b48a3a'; ctx.lineWidth = Math.max(1, s2 * 0.08); ctx.beginPath(); ctx.ellipse(X, p.Y2 - s2 * 0.7, s2 * 0.5, s2 * 0.4, 0, 0, Math.PI * 2); ctx.stroke(); }
+      }
+    } else if (th.kind === 'alpine') {
+      if (facing) {
+        const alt = Math.floor(p.i / 3) % 2, h = 8 + 4 * Math.sin(p.i * 0.05);
+        wall(p, R + 3.5, h, alt ? '#7b7e84' : '#72757b');            // rock face
+          ctx.fillStyle = '#eef3f8'; ctx.beginPath();                   // snow on top of the rock
+        ctx.moveTo(p.X1 + p.s1 * (R + 3.5), p.Y1 - p.s1 * h); ctx.lineTo(p.X2 + p.s2 * (R + 3.5), p.Y2 - p.s2 * h);
+        ctx.lineTo(p.X2 + p.s2 * (R + 3.5), p.Y2 - p.s2 * (h - 1.6)); ctx.lineTo(p.X1 + p.s1 * (R + 3.5), p.Y1 - p.s1 * (h - 1.6)); ctx.closePath(); ctx.fill();
+      }
+      if (p.i % 2 === 0) post(p.X2 - p.s2 * (R + 0.6), p.Y2, p.s2, 0.9, 0.12, '#f2f2f2', '#d32f2f');   // guard rail posts
+      if (h1 < 0.3) drawTree(p.X2 - p.s2 * (R + 4 + h3 * 18), p.Y2, p.s2, { size: 6 + h2 * 7, pine: true }, treeColor);
+    }
+  }
+
   function drawRider(r, X, Y, u) {
     if (u < 2) return;
     const skin = '#e3b48f', shorts = '#1d1f24';
@@ -293,20 +364,16 @@ const World = (() => {
     };
     for (let n = DRAW - 1; n >= 0; n--) {
       const p = P[n], alt = Math.floor(p.i / 3) % 2;
-      if (p.Y2 < p.Y1 + 0.01 || n === 0) {     // segment faces the camera
+      const facing = p.Y2 < p.Y1 + 0.01 || n === 0;    // segment faces the camera
+      if (facing) {
         ctx.fillStyle = th.grass[alt]; ctx.fillRect(0, Math.min(p.Y2, p.Y1), W, Math.abs(p.Y1 - p.Y2) + 1);
+        drawGround(p, th, alt);
         const w1 = p.s1 * ROAD_W, w2 = p.s2 * ROAD_W;
         quad(p.X1, p.Y1, w1 * 1.12, p.X2, p.Y2, w2 * 1.12, th.rumble[alt]);
         quad(p.X1, p.Y1, w1, p.X2, p.Y2, w2, th.road[alt]);
         if (alt && w2 > 1) quad(p.X1, p.Y1, w1 * 0.025, p.X2, p.Y2, w2 * 0.025, '#e9e9e9');
       }
-      // roadside trees (deterministic per segment)
-      const h1 = hash(p.k), h2 = hash(p.k + 0.5);
-      if (h1 < 0.22) {
-        const side = h2 < 0.5 ? -1 : 1, dist = ROAD_W + 2.5 + hash(p.k + 0.25) * 14;
-        const X = p.X2 + side * p.s2 * dist, kind = { size: 5 + hash(p.k + 0.75) * 6, pine: th.shape === 'pine' };
-        drawTree(X, p.Y2, p.s2, kind, th.trees[Math.floor(hash(p.k + 0.9) * th.trees.length)]);
-      }
+      drawProps(p, th, facing);
       const list = buckets.get(n);
       if (list) {
         list.sort((a, b) => b.z - a.z);
@@ -392,10 +459,15 @@ const World = (() => {
     },
     fillRouteSelect() {
       const sel = $('routeSel');
-      sel.innerHTML = BUILTIN.map(r => `<option value="${r.id}">${r.name} (${r.desc})</option>`).join('');
+      sel.innerHTML = BUILTIN.map(r => `<option value="${r.id}" title="${r.desc}">🗺 ${r.name}</option>`).join("");
       sel.value = routeDef.id;
     },
-    selectRoute(id) { loadRoute(id); makeRiders(); this.fillRouteSelect(); },
+    selectRoute(id) {
+      const v = you ? you.v : 0;
+      loadRoute(id); makeRiders();
+      for (const r of riders) r.v = v;          // switching mid-ride: keep rolling at the same speed
+      this.fillRouteSelect();
+    },
     reset() { makeRiders(); refPower = Math.max(20, live.power || 40); simT = 0; },
     show(on) {
       $('worldWrap').style.display = on ? '' : 'none';

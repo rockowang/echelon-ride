@@ -105,6 +105,8 @@
   #wProfile { position: absolute; left: 10px; bottom: 10px; width: 36%; height: 56px; border-radius: 8px; }
   #wDraft { bottom: 74px; left: 10px; background: rgba(61,220,132,.85); color: #062; font-weight: 700; border-radius: 6px; padding: 2px 8px; text-shadow: none; font-size: 13px; }
   #wHint { top: 120px; left: 50%; transform: translateX(-50%); background: rgba(255,140,40,.9); color: #1a0d00; text-shadow: none; font-weight: 700; border-radius: 8px; padding: 4px 12px; font-size: clamp(12px, 1.8vw, 17px); white-space: nowrap; }
+  #routeSel { position: absolute; right: 10px; bottom: 10px; max-width: 46%; font: inherit; font-size: clamp(12px, 1.6vw, 15px);
+    background: rgba(10,14,20,.7); color: #fff; border: 1px solid rgba(255,255,255,.35); border-radius: 8px; padding: 6px 8px; }
   #wIdle { inset: 0; display: flex; align-items: center; justify-content: center; font-size: clamp(16px, 2.6vw, 26px); font-weight: 700; }
   #wIdle span { background: rgba(10,14,20,.6); padding: 10px 20px; border-radius: 12px; }
   @media (max-width: 800px) { #metrics { grid-template-columns: repeat(2, 1fr); } .tile .val { font-size: 32px; } #segClock { font-size: 40px; } }
@@ -144,6 +146,7 @@
     <div class="w-hud" id="wDraft" style="visibility:hidden">Drafting · less effort</div>
     <div class="w-hud" id="wHint" style="display:none"></div>
     <div class="w-hud" id="wIdle"><span>Press Start to ride</span></div>
+    <select id="routeSel" title="Route"></select>
   </section>
 
   <section id="metrics">
@@ -194,7 +197,6 @@
     </div>
     <div class="opts">
       <label><input type="checkbox" id="worldOn" checked> Virtual ride view</label>
-      <label>Route: <select id="routeSel"></select></label>
       <label>Your weight: <input type="number" id="kg" min="30" max="200" step="1" style="width:64px"> kg</label>
     </div>
   </section>
@@ -786,7 +788,7 @@ setInterval(tick, 250);
 World.init();
 $('kg').value = localStorage.getItem('echelon.kg') || 75;
 $('kg').onchange = () => World.setKg($('kg').value);
-$('routeSel').onchange = () => { if (!ride) World.selectRoute($('routeSel').value); };
+$('routeSel').onchange = () => World.selectRoute($('routeSel').value);
 const worldPref = localStorage.getItem('echelon.worldOn');
 if (worldPref !== null) $('worldOn').checked = worldPref === '1';
 World.show($('worldOn').checked);
