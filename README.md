@@ -1,5 +1,7 @@
 # Echelon Ride
 
+**Live app: https://rockowang.github.io/echelon-ride/** (open it in Chrome)
+
 A single-file web app that connects to an **Echelon Connect Sport / Sport 2** bike over Bluetooth LE and runs guided training programs.
 
 ## Run it
