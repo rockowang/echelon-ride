@@ -388,7 +388,13 @@ const World = (() => {
   }
 
   /* ---------- HUD (DOM overlays) ---------- */
-  let hudT = 0;
+  let hudT = 0, roadTgt = null, lastSaid = 0, lastSaidTgt = null;
+  // Free Ride only: suggest a resistance from the gradient (flat = 8, plus the difficulty offset).
+  function computeRoadTarget() {
+    if (!ride || ride.segs.length) return null;
+    const g = (gradeAt(you.z) + gradeAt(you.z + 25)) / 2;
+    return clamp(Math.round(8 + (+$('offset').value || 0) + g * 1.6), 1, 32);
+  }
   function updateHud() {
     const g = gradeAt(you.z), lap = Math.floor(you.z / route.length) + 1;
     $('wPow').textContent = Math.round(live.power);
@@ -399,8 +405,21 @@ const World = (() => {
     $('wGrade').textContent = (g >= 0 ? '+' : '') + g.toFixed(1) + '%';
     $('wGrade').style.color = g > 4 ? '#ff7b54' : g > 1.5 ? '#ffc15e' : g < -1.5 ? '#6fd3ff' : '#fff';
     $('wDraft').style.visibility = you.draft && you.v > 2 ? 'visible' : 'hidden';
+    // One source of resistance advice: a training program if one is running, otherwise the road.
     const ahead = gradeAt(you.z + 60);
-    $('wHint').textContent = g > 3 ? 'Climbing! Turn the knob up for more power ↑' : ahead > 3 ? `Climb ahead (${ahead.toFixed(0)}%). Get ready to add resistance` : g < -3 ? 'Descent: ease the knob down and spin ↓' : '';
+    roadTgt = computeRoadTarget();
+    let hint = '';
+    if (roadTgt !== null) {
+      if (g > 2) hint = `Climb (${g.toFixed(0)}%): set resistance to ${roadTgt} ↑`;
+      else if (g < -2) hint = `Descent: ease off to ${roadTgt} ↓`;
+      else if (ahead > 3) hint = `Climb ahead (${ahead.toFixed(0)}%)`;
+      if (lastSaidTgt === null) lastSaidTgt = roadTgt;
+      if (Math.abs(roadTgt - lastSaidTgt) >= 3 && performance.now() - lastSaid > 15000) {
+        lastSaid = performance.now(); lastSaidTgt = roadTgt;
+        say(`${roadTgt > 8 + (+$('offset').value || 0) ? 'Climb' : 'Easier road'}. Resistance ${roadTgt}.`);
+      }
+    }
+    $('wHint').textContent = hint;
     $('wHint').style.display = $('wHint').textContent ? '' : 'none';
     const seg = currentSeg();
     $('wInt').innerHTML = seg
@@ -468,7 +487,8 @@ const World = (() => {
       for (const r of riders) r.v = v;          // switching mid-ride: keep rolling at the same speed
       this.fillRouteSelect();
     },
-    reset() { makeRiders(); refPower = Math.max(20, live.power || 40); simT = 0; },
+    reset() { makeRiders(); refPower = Math.max(20, live.power || 40); simT = 0; lastSaidTgt = null; roadTgt = null; },
+    roadTarget() { return running && ride && !ride.segs.length ? roadTgt : null; },
     show(on) {
       $('worldWrap').style.display = on ? '' : 'none';
       if (on && !running) { running = true; last = performance.now(); requestAnimationFrame(frame); }

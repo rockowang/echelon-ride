@@ -38,6 +38,12 @@ it works offline after the first load, and it uses the tablet's Bluetooth direct
 - Ride history and summary, saved in the browser's localStorage
 - Space bar to start and pause; the screen is kept awake during a ride
 
+## Virtual ride view
+Ride a made-up scenic road with 7 computer-controlled riders who adjust to your effort and stay near you.
+- Routes: **Lakeside Loop** (flat, lake shore), **Valley Rollers** (rolling farmland), **Summit Climb** (mountain pass). Pick one with the 🗺 menu on the view; you can switch mid-ride.
+- Your speed comes from your estimated power and the road's gradient. Hills count half, because the knob is manual. Riding behind someone ("drafting") saves effort.
+- **One source of resistance advice:** during a training program, the program sets the target and the road is scenery. On a **Free Ride**, the road sets the target: flat is 8 plus the difficulty offset, and climbs and descents raise or lower it.
+
 ## Programs
 | Program | Length | Focus |
 |---|---|---|

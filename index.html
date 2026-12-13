@@ -610,12 +610,16 @@ function render() {
   const tRes = $('tRes');
   tRes.classList.remove('in', 'low', 'high');
   tRes.querySelector('.resctl').style.display = knobMode() ? 'none' : '';
-  if (seg && live.resistance) {
-    const diff = live.resistance - seg.res;
+  // Target comes from the program's interval, or in Free Ride from the virtual road.
+  const roadT = !seg && typeof World !== 'undefined' ? World.roadTarget() : null;
+  const tgt = seg ? seg.res : roadT;
+  const tgtLabel = tgt === null ? '' : `target ${tgt}` + (roadT !== null ? ' (road)' : '');
+  if (tgt !== null && live.resistance) {
+    const diff = live.resistance - tgt;
     tRes.classList.add(Math.abs(diff) <= 1 ? 'in' : diff < 0 ? 'low' : 'high');
-    $('sRes').textContent = `target ${seg.res}` + (Math.abs(diff) <= 1 ? ' · on target ✓'
-      : knobMode() ? ` · turn knob ${diff < 0 ? 'up ↑' : 'down ↓'} to ${seg.res}` : ' (manual override)');
-  } else $('sRes').innerHTML = seg ? `target ${seg.res}` : '&nbsp;';
+    $('sRes').textContent = tgtLabel + (Math.abs(diff) <= 1 ? ' · on target ✓'
+      : knobMode() || roadT !== null ? ` · turn knob ${diff < 0 ? 'up ↑' : 'down ↓'} to ${tgt}` : ' (manual override)');
+  } else $('sRes').innerHTML = tgtLabel || '&nbsp;';
 
   if (ride) {
     $('vTime').textContent = fmt(ride.t);
