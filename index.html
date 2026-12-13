@@ -23,6 +23,10 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #555; }
   .chip.on .dot { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
   .chip.busy .dot { background: var(--warn); }
+  .chip.lost { color: #ff8a8a; } .chip.lost .dot { background: #ff4d4d; animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  .banner.err { background: #3a0d0d; color: #ffb3b3; border-color: #7a1f1f; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .banner.err span { flex: 1; }
   button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
   button:hover:not(:disabled) { border-color: var(--muted); }
   button:disabled { opacity: .45; cursor: default; }
@@ -98,6 +102,10 @@
 </header>
 
 <main>
+  <div class="banner err" id="connBanner" style="display:none">
+    <span id="connText"></span>
+    <button id="btnReconnect">Reconnect now</button>
+  </div>
   <div class="banner" id="btBanner" hidden>
     Web Bluetooth isn't available in this browser. Use <b>Chrome</b> or <b>Edge</b> on Windows, macOS, Android or ChromeOS
     (on iPhone/iPad use the <b>Bluefy</b> browser). You can still try <b>Demo mode</b>.
@@ -188,7 +196,10 @@ function frame(cmd, payload = []) {
 const clampRes = r => Math.max(MIN_RES, Math.min(MAX_RES, Math.round(r)));
 
 class EchelonBike {
-  constructor(onData, onStatus) { this.onData = onData; this.onStatus = onStatus; this.q = Promise.resolve(); this.ctr = 0; }
+  constructor(onData, onStatus) {
+    this.onData = onData; this.onStatus = onStatus; this.q = Promise.resolve(); this.ctr = 0;
+    this._onNotify = e => this._handle(e.target.value);   // one shared listener, so reconnects don't add duplicates
+  }
   get connected() { return !!(this.device && this.device.gatt.connected && this.tx); }
   get name() { return this.device ? (this.device.name || 'Echelon') : 'Echelon'; }
 
@@ -211,7 +222,7 @@ class EchelonBike {
     for (const uuid of NOTIFY) {
       try {
         const c = await svc.getCharacteristic(uuid);
-        c.addEventListener('characteristicvaluechanged', e => this._handle(e.target.value));
+        c.addEventListener('characteristicvaluechanged', this._onNotify);
         await c.startNotifications();
       } catch (e) { console.warn('notify', uuid, e); }
     }
@@ -223,6 +234,13 @@ class EchelonBike {
       this.ctr = (this.ctr % 255) + 1;
       this.send(frame(0xA0, [this.ctr]));
     }, 1000);
+    // Watchdog: the bike sends data about once a second. Older Android versions sometimes never report
+    // a dropped link, so if nothing arrives for 6 s, treat the connection as lost and reconnect.
+    this.lastFrameAt = performance.now();
+    clearInterval(this.watchdog);
+    this.watchdog = setInterval(() => {
+      if (!this.recovering && performance.now() - this.lastFrameAt > 6000) { console.warn('bike silent, reconnecting'); this._lost(); }
+    }, 1000);
     this.onStatus('on', this.name);
   }
 
@@ -230,7 +248,9 @@ class EchelonBike {
     this.q = this.q.then(() => {
       if (!this.connected) return;
       const p = this.tx.properties;
-      return p.write ? this.tx.writeValueWithResponse(bytes) : this.tx.writeValueWithoutResponse(bytes);
+      const write = p.write ? this.tx.writeValueWithResponse(bytes) : this.tx.writeValueWithoutResponse(bytes);
+      // Never let one stuck write block the queue (and with it the keep-alive messages).
+      return Promise.race([write, new Promise((_, rej) => setTimeout(() => rej(new Error('write timeout')), 2000))]);
     }).catch(e => console.warn('write failed', e));
     return this.q;
   }
@@ -254,6 +274,7 @@ class EchelonBike {
   _handle(dv) {
     const b = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
     if (b[0] !== 0xF0) return;
+    this.lastFrameAt = performance.now();
     if (b[1] === 0xD2 && b.length >= 4) {
       this.lastRes = b[3];
       if (b[3] === this.reqRes && performance.now() - this.reqAt < 3000) this._setResControl('yes');
@@ -263,21 +284,28 @@ class EchelonBike {
   }
 
   async _lost() {
-    clearInterval(this.pollTimer);
+    if (this.recovering) return;            // already handling it (event and watchdog can both fire)
+    this.recovering = true;
+    clearInterval(this.pollTimer); clearInterval(this.watchdog);
     this.tx = null;
     this.onData({ cadence: 0 });
-    if (this.manualDisconnect) { this.onStatus('off', 'not connected'); return; }
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      this.onStatus('busy', `Reconnecting (${attempt}/5)…`);
-      await new Promise(r => setTimeout(r, 2000));
-      try { await this._setup(); return; } catch (e) { console.warn('reconnect', e); }
+    if (this.manualDisconnect) { this.recovering = false; this.onStatus('off', 'not connected'); return; }
+    const MAX = 15;
+    for (let attempt = 1; attempt <= MAX && !this.manualDisconnect; attempt++) {
+      this.onStatus('lost', `Reconnecting (${attempt}/${MAX})…`);
+      try { if (this.device.gatt.connected) this.device.gatt.disconnect(); } catch (e) {}
+      await new Promise(r => setTimeout(r, Math.min(1000 * attempt, 5000)));
+      try { await this._setup(); this.recovering = false; return; } catch (e) { console.warn('reconnect', e); }
     }
-    this.onStatus('off', 'disconnected');
+    this.recovering = false;
+    this.onStatus('off', this.manualDisconnect ? 'not connected' : 'connection lost');
   }
+
+  reconnect() { this.manualDisconnect = false; this._lost(); }
 
   disconnect() {
     this.manualDisconnect = true;
-    clearInterval(this.pollTimer);
+    clearInterval(this.pollTimer); clearInterval(this.watchdog);
     if (this.device && this.device.gatt.connected) this.device.gatt.disconnect();
     else this.onStatus('off', 'not connected');
   }
@@ -388,13 +416,33 @@ const live = { cadence: 0, resistance: 0, hr: 0, power: 0, speed: 0 };
 let bike = null, hrm = null, ride = null, selected = PROGRAMS[1], wakeLock = null;
 
 function setChip(chip, textEl, prefix, state, text) {
-  chip.className = 'chip ' + (state === 'on' ? 'on' : state === 'busy' ? 'busy' : '');
+  chip.className = 'chip ' + (['on', 'busy', 'lost'].includes(state) ? state : '');
   textEl.textContent = `${prefix}: ${text}`;
 }
 function onBikeStatus(state, text) {
   setChip($('bikeChip'), $('bikeStatus'), 'Bike', state, text);
   const connected = state === 'on';
-  $('btnBike').textContent = connected || state === 'busy' ? 'Disconnect' : 'Connect bike';
+  $('btnBike').textContent = connected || state === 'busy' || state === 'lost' ? 'Disconnect' : 'Connect bike';
+  const wasOn = onBikeStatus.last === 'on'; onBikeStatus.last = state;
+  const banner = $('connBanner');
+  if (state === 'lost') {
+    banner.style.display = '';
+    $('connText').textContent = `Bike connection lost. ${text}` + (ride ? ' Your ride is paused and will resume automatically.' : '');
+    $('btnReconnect').hidden = true;
+    if (wasOn) {
+      beep(440, 400); say('Bike connection lost. Reconnecting.');
+      if (ride && !ride.paused) { ride.paused = true; ride.autoPaused = true; updateButtons(); }
+    }
+  } else if (state === 'off' && text === 'connection lost') {
+    banner.style.display = '';
+    $('connText').textContent = "Couldn't reconnect to the bike. Pedal a few strokes to wake it, then tap Reconnect now.";
+    $('btnReconnect').hidden = false;
+  } else if (state === 'on' || state === 'off') {
+    banner.style.display = 'none';
+  }
+  if (state === 'on' && ride && ride.autoPaused) {
+    ride.paused = false; ride.autoPaused = false; updateButtons(); say('Reconnected. Resuming your ride.');
+  }
   $('btnBike').classList.toggle('primary', !connected);
   $('btnDemo').disabled = connected && !(bike instanceof DemoBike);
   $('btnDemo').textContent = bike instanceof DemoBike && connected ? 'Exit demo' : 'Demo mode';
@@ -433,7 +481,7 @@ function enterSegment(i) {
 }
 
 async function startRide() {
-  if (ride && ride.paused) { ride.paused = false; updateButtons(); return; }
+  if (ride && ride.paused) { ride.paused = false; ride.autoPaused = false; updateButtons(); return; }
   if (!bike || !bike.connected) toast('No bike connected. The timer will run, but no data will be recorded.');
   ride = buildRide(selected);
   try { audioCtx = audioCtx || new AudioContext(); } catch (e) {}
@@ -626,7 +674,7 @@ function renderHistory() {
 
 /* ================= Wiring ================= */
 $('btnBike').onclick = async () => {
-  if (bike && (bike.connected || $('bikeChip').classList.contains('busy'))) { bike.disconnect(); return; }
+  if (bike && (bike.connected || ['busy', 'lost'].some(c => $('bikeChip').classList.contains(c)))) { bike.disconnect(); return; }
   if (!navigator.bluetooth) { toast('Web Bluetooth is not supported in this browser.'); return; }
   bike = new EchelonBike(onBikeData, onBikeStatus);
   try { await bike.connect(); }
@@ -644,6 +692,7 @@ $('btnHr').onclick = async () => {
 $('resUp').onclick = () => bike && bike.connected && bike.setResistance((live.resistance || 1) + 1);
 $('resDown').onclick = () => bike && bike.connected && bike.setResistance((live.resistance || 2) - 1);
 $('btnStart').onclick = startRide;
+$('btnReconnect').onclick = () => { if (bike && bike.reconnect) bike.reconnect(); };
 $('btnPause').onclick = pauseRide;
 $('btnStop').onclick = () => { if (confirm('End this ride now?')) finishRide(false); };
 $('btnSkip').onclick = skipSeg;
