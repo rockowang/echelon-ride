@@ -27,7 +27,7 @@ it works offline after the first load, and it uses the tablet's Bluetooth direct
     `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, add `http://<PC-IP>:8000`, enable it, then relaunch Chrome.
 - Then use the **Install app** button in the header, or Chrome menu ⋮ → **Add to Home screen / Install app**.
 - **Android 8 or older (for example, Galaxy Tab A SM-T580):** don't use *Install*. The app shell Chrome builds needs Android 9 or newer
-  and crashes with "keeps stopping". Use ⋮ → **Add to Home screen → Create shortcut** instead, and tap ⛶ in the app for full screen.
+  and crashes with "keeps stopping". Use ⋮ → **Add to Home screen → Create shortcut** instead, and tap **Full screen** in the app.
 - The first time you connect, allow Chrome the **Nearby devices** permission (on older Android versions, **Location**), and make sure Bluetooth is on.
 
 ## Features
